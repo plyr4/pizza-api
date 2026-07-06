@@ -2,15 +2,15 @@ export interface Env {
 	DB: D1Database;
 }
 
-type Pizza = {
-	seed: string;
-	toppings: Record<string, number>;
-};
-
 type PizzaRow = {
 	id: string;
 	created_at: number;
 	pizza_json: string;
+};
+
+type Pizza = {
+	seed: string;
+	toppings: Record<string, number>;
 };
 
 function cors() {
@@ -93,6 +93,46 @@ export default {
 					...cors()
 				}
 			});
+		}
+
+		if (req.method === "GET" && url.pathname === "/potd") {
+			const today = new Date().toISOString().split("T")[0];
+
+			const cached = await env.DB.prepare(
+				"SELECT p.* FROM pizza_of_the_day potd JOIN pizzas p ON p.id = potd.pizza_id WHERE potd.date = ?"
+			).bind(today).first() as PizzaRow | null;
+
+			if (cached) {
+				return new Response(
+					JSON.stringify({
+						id: cached.id,
+						createdAt: new Date(cached.created_at).toISOString(),
+						...JSON.parse(cached.pizza_json)
+					}),
+					{ headers: { "content-type": "application/json", ...cors() } }
+				);
+			}
+
+			const pizza = await env.DB.prepare(
+				"SELECT * FROM pizzas ORDER BY RANDOM() LIMIT 1"
+			).first() as PizzaRow | null;
+
+			if (!pizza) {
+				return new Response(null, { status: 204, headers: cors() });
+			}
+
+			await env.DB.prepare(
+				"INSERT OR IGNORE INTO pizza_of_the_day (date, pizza_id) VALUES (?, ?)"
+			).bind(today, pizza.id).run();
+
+			return new Response(
+				JSON.stringify({
+					id: pizza.id,
+					createdAt: new Date(pizza.created_at).toISOString(),
+					...JSON.parse(pizza.pizza_json)
+				}),
+				{ headers: { "content-type": "application/json", ...cors() } }
+			);
 		}
 
 		return new Response("Not Found", { status: 404 });
